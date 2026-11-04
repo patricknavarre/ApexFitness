@@ -267,6 +267,8 @@ export function RideSession() {
   const lastWorkoutSegRef = useRef(-1);
   const courseFinishedRef = useRef(false);
   const workoutFinishedRef = useRef(false);
+  /** One-shot end-of-ride “finish strong” moment. */
+  const finishNudgeRef = useRef(false);
   const courseIdRef = useRef<string | null>(null);
   const workoutIdRef = useRef<string | null>(null);
   const canControlRef = useRef(false);
@@ -428,6 +430,52 @@ export function RideSession() {
     );
   }
 
+  function maybeAnnounceFinishStrong(opts: {
+    remainingM?: number;
+    remainingSec?: number;
+    progressPct?: number;
+    segmentName?: string;
+  }) {
+    if (!ridingRef.current || finishNudgeRef.current) return;
+
+    const { remainingM, remainingSec, progressPct, segmentName } = opts;
+    const isCooldown = segmentName != null && /cool-?down/i.test(segmentName);
+
+    let shouldNudge = false;
+    let title = 'Finish strong';
+    let detail = 'Empty the tank — bring it home';
+
+    if (typeof remainingM === 'number') {
+      // Last 500 m (and past halfway so short courses don’t fire immediately)
+      if (remainingM <= 500 && (progressPct == null || progressPct >= 50)) {
+        shouldNudge = true;
+        if (remainingM <= 200) {
+          title = 'Sprint to the finish';
+          detail = `${Math.round(remainingM)} m left — dig in and hold it`;
+        } else {
+          title = 'Finish strong';
+          detail = `${Math.round(remainingM)} m to go — empty the tank`;
+        }
+      }
+    } else if (typeof remainingSec === 'number' && !isCooldown) {
+      // Near end of structured work (skip cool-down blocks)
+      if (progressPct != null && progressPct >= 85 && remainingSec > 0) {
+        shouldNudge = true;
+        if (progressPct >= 95 || remainingSec <= 45) {
+          title = 'Sprint to the finish';
+          detail = 'Last push — empty the tank';
+        } else {
+          title = 'Finish strong';
+          detail = 'Ride left is ticking down — bring it home';
+        }
+      }
+    }
+
+    if (!shouldNudge) return;
+    finishNudgeRef.current = true;
+    pushMoment('finish', title, detail, { force: true });
+  }
+
   async function sendCourseGrade(grade: number, opts?: { force?: boolean }) {
     const conn = connectionRef.current;
     setCourseGrade(grade);
@@ -529,6 +577,11 @@ export function RideSession() {
         progress.segment.name
       );
       maybeAnnounceMilestone(elapsed);
+      maybeAnnounceFinishStrong({
+        remainingSec: progress.overallRemainingSec,
+        progressPct: progress.overallProgressPct,
+        segmentName: progress.segment.name,
+      });
       if (progress.done && !workoutFinishedRef.current) {
         workoutFinishedRef.current = true;
         setWorkoutFinished(true);
@@ -550,10 +603,16 @@ export function RideSession() {
 
     const grade = gradeAtDistance(course, distance);
     const elev = elevationGainTo(course, distance);
+    const remainingM = Math.max(0, course.lengthMeters - distance);
+    const progressPct = Math.min(
+      100,
+      Math.round((distance / Math.max(1, course.lengthMeters)) * 100)
+    );
     setElevationGainM(elev);
     void sendCourseGrade(grade);
     maybeAnnounceClimb(grade);
     maybeAnnounceMilestone(elapsed);
+    maybeAnnounceFinishStrong({ remainingM, progressPct });
 
     if (distance >= course.lengthMeters && !courseFinishedRef.current) {
       courseFinishedRef.current = true;
@@ -661,6 +720,7 @@ export function RideSession() {
     lastWorkoutSegRef.current = -1;
     courseFinishedRef.current = false;
     workoutFinishedRef.current = false;
+    finishNudgeRef.current = false;
     momentCooldownUntilRef.current = 0;
     momentKindCooldownRef.current = {};
     lastClimbBucketRef.current = null;
@@ -1536,6 +1596,7 @@ export function RideSession() {
                 gradePct={courseGrade}
                 elevationGainM={elevationGainM}
                 trainerLinked={trainerGradeLive && canControl}
+                distanceUnit={speedUnit}
               />
             ) : null}
             {phase === 'riding' ? (

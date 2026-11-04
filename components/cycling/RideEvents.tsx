@@ -9,7 +9,13 @@ export type RideHudEvent = {
   kind: 'lap' | 'pr' | 'zone' | 'surge' | 'xp' | 'badge';
 };
 
-export type RideMomentKind = 'climb' | 'sprint' | 'push' | 'milestone' | 'pr';
+export type RideMomentKind =
+  | 'climb'
+  | 'sprint'
+  | 'push'
+  | 'milestone'
+  | 'pr'
+  | 'finish';
 
 export type RideMoment = {
   id: string;
@@ -33,6 +39,7 @@ const MOMENT_CLASS: Record<RideMomentKind, string> = {
   push: 'ride-moment--push',
   milestone: 'ride-moment--milestone',
   pr: 'ride-moment--pr',
+  finish: 'ride-moment--finish',
 };
 
 const MOMENT_EYEBROW: Record<RideMomentKind, string> = {
@@ -41,6 +48,7 @@ const MOMENT_EYEBROW: Record<RideMomentKind, string> = {
   push: 'Push',
   milestone: 'Milestone',
   pr: 'Personal best',
+  finish: 'Finish line',
 };
 
 export function RideEventToasts({

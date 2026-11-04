@@ -31,6 +31,7 @@ export function CourseClimbHud({
   distanceUnit?: SpeedUnit;
 }) {
   const pct = Math.min(100, Math.round((distanceM / Math.max(1, courseLengthM)) * 100));
+  const remainingM = Math.max(0, courseLengthM - distanceM);
   return (
     <div className="rounded-card border border-border bg-bg2 px-3 py-3 space-y-2">
       <div className="flex justify-between gap-2">
@@ -45,7 +46,14 @@ export function CourseClimbHud({
       <div className="h-1.5 rounded-full bg-bg3 overflow-hidden">
         <div className="h-full bg-accent transition-all duration-300" style={{ width: `${pct}%` }} />
       </div>
-      <div className="grid grid-cols-3 gap-2 font-sans text-xs">
+      <div className="grid grid-cols-4 gap-2 font-sans text-xs">
+        <div>
+          <p className="text-muted uppercase text-[10px] tracking-wider">Left</p>
+          <p className="font-mono text-text text-lg">
+            {finished ? '0' : formatDistance(remainingM, distanceUnit)}
+          </p>
+          <p className="font-mono text-[10px] text-muted">{pct}% done</p>
+        </div>
         <div>
           <p className="text-muted uppercase text-[10px] tracking-wider">Grade</p>
           <p className="font-mono text-text text-lg">
@@ -102,7 +110,7 @@ export function WorkoutIntervalHud({ progress }: { progress: WorkoutProgress }) 
           <p className="font-sans text-[10px] text-muted">remaining</p>
         </div>
         <div>
-          <p className="font-sans text-[10px] uppercase tracking-wider text-muted">Total left</p>
+          <p className="font-sans text-[10px] uppercase tracking-wider text-muted">Ride left</p>
           <p className="font-mono text-2xl text-text">
             {formatDuration(progress.overallRemainingSec)}
           </p>

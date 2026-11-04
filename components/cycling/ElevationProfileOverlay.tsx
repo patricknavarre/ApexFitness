@@ -5,6 +5,8 @@ import {
   elevationProfile,
   type RideCourse,
 } from '@/lib/ride/courses';
+import { formatDistance } from '@/lib/ride/format';
+import type { SpeedUnit } from '@/lib/ride/stats';
 
 type Props = {
   course: RideCourse;
@@ -13,6 +15,7 @@ type Props = {
   elevationGainM: number;
   /** Trainer accepted SIM grade updates */
   trainerLinked: boolean;
+  distanceUnit?: SpeedUnit;
 };
 
 export function ElevationProfileOverlay({
@@ -21,10 +24,12 @@ export function ElevationProfileOverlay({
   gradePct,
   elevationGainM,
   trainerLinked,
+  distanceUnit = 'kmh',
 }: Props) {
   const profile = useMemo(() => elevationProfile(course, 72), [course]);
   const len = Math.max(1, course.lengthMeters);
   const progress = Math.min(1, Math.max(0, distanceM / len));
+  const remainingM = Math.max(0, len - distanceM);
 
   const { areaD, lineD, maxElev, markerX, markerY } = useMemo(() => {
     const maxE = Math.max(1, ...profile.map((p) => p.elev));
@@ -123,7 +128,10 @@ export function ElevationProfileOverlay({
       <div className="ride-elev-overlay__footer font-mono">
         <span>Start</span>
         <span>
-          {Math.round(progress * 100)}% · peak {Math.round(maxElev)} m
+          {Math.round(progress * 100)}% ·{' '}
+          {progress >= 1
+            ? 'done'
+            : `${formatDistance(remainingM, distanceUnit)} left`}
         </span>
         <span>Finish</span>
       </div>

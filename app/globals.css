@@ -1280,6 +1280,22 @@ select {
   color: var(--accent2);
 }
 
+.ride-moment--finish {
+  border-color: color-mix(in srgb, var(--accent) 60%, var(--border));
+  box-shadow:
+    0 0 0 1px color-mix(in srgb, var(--accent) 30%, transparent),
+    0 18px 48px rgba(0, 0, 0, 0.5),
+    0 0 40px color-mix(in srgb, var(--accent2) 28%, transparent);
+}
+
+.ride-moment--finish .ride-moment__title {
+  color: var(--accent);
+}
+
+.ride-moment--finish .ride-moment__eyebrow {
+  color: var(--accent2);
+}
+
 .ride-moment--push {
   border-color: color-mix(in srgb, #dc3c46 55%, var(--border));
 }
