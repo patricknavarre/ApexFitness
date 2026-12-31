@@ -1,17 +1,37 @@
 'use client';
 
 import { useEffect, useRef, useState } from 'react';
-import { roadScrollTargetPxS } from '@/lib/cycling/visual-motion';
+import { RideWorldFlat } from '@/components/cycling/RideWorldFlat';
+import type {
+  CameraMode,
+  RideEngine,
+  WorldInput,
+  WorldRider,
+} from '@/lib/cycling/world3d/engine';
+import { colorCss } from '@/lib/cycling/world3d/colors';
 import {
   formatSpeed,
   HR_ZONE_GLOW,
-  HR_ZONE_TINT,
   type HrZone,
   type SpeedUnit,
 } from '@/lib/ride/stats';
 
+const STOP_SPEED_KMH = 2;
+const STOP_CADENCE_RPM = 25;
+const CAMERA_KEY = 'apex.ride.camera';
+const CAMERAS: { id: CameraMode; label: string }[] = [
+  { id: 'chase', label: 'Chase' },
+  { id: 'bars', label: 'Handlebars' },
+  { id: 'front', label: 'Front' },
+];
+
 type Props = {
+  /** Pedalling counts right now (riding and not paused). */
   active: boolean;
+  /** A ride is under way, paused or not. */
+  riding: boolean;
+  courseId: string | null;
+  distanceM: number;
   speedKmh: number;
   cadenceRpm: number;
   powerWatts: number;
@@ -22,192 +42,195 @@ type Props = {
   surge: boolean;
   speedUnit: SpeedUnit;
   onToggleSpeedUnit: () => void;
+  rider: { name: string; color: number; lane: number };
+  others: WorldRider[];
+  /** 3, 2, 1 before a group start. */
+  countdown: number | null;
 };
 
-const STOP_SPEED_KMH = 2;
-const STOP_CADENCE_RPM = 25;
-/** Parallax: far hills drift slower than near trees (fraction of road offset) */
-const HILLS_FAR_X_RATIO = 0.1;
-const HILLS_NEAR_X_RATIO = 0.22;
-/** Ease rate toward target scroll velocity (higher = snappier) */
-const EASE_IN = 10;
-const EASE_OUT = 7;
+export function RideWorld(p: Props) {
+  const hostRef = useRef<HTMLDivElement>(null);
+  const engineRef = useRef<RideEngine | null>(null);
+  const [flat, setFlat] = useState(false);
+  const [loading, setLoading] = useState(true);
+  const [camera, setCamera] = useState<CameraMode>('chase');
+  const [reducedMotion, setReducedMotion] = useState(false);
 
-function shouldFreeze(
-  active: boolean,
-  speedKmh: number,
-  cadenceRpm: number
-): boolean {
-  if (!active) return true;
-  // Soft gate: keep scrolling if either speed or cadence says you're moving
-  // (flywheel may report speed after you stop pedaling — both low = stop).
-  return speedKmh < STOP_SPEED_KMH && cadenceRpm < STOP_CADENCE_RPM;
-}
+  // When did we learn the current distance? The world fills in between updates.
+  const known = useRef({ d: -1, at: 0 });
+  if (known.current.d !== p.distanceM) {
+    known.current = { d: p.distanceM, at: typeof performance === 'undefined' ? 0 : performance.now() };
+  }
 
-export function RideWorld({
-  active,
-  speedKmh,
-  cadenceRpm,
-  powerWatts,
-  ftp,
-  gradePct,
-  hrBpm,
-  hrZone,
-  surge,
-  speedUnit,
-  onToggleSpeedUnit,
-}: Props) {
-  const rootRef = useRef<HTMLDivElement>(null);
-  const offsetRef = useRef(0);
-  const velocityRef = useRef(0);
-  const metricsRef = useRef({ active, speedKmh, cadenceRpm });
-  const reducedMotionRef = useRef(false);
-  const [particles, setParticles] = useState<{ id: number; x: number }[]>([]);
-
-  metricsRef.current = { active, speedKmh, cadenceRpm };
-
-  const lean = Math.max(-12, Math.min(14, gradePct * 0.9));
-  const effort = ftp > 0 ? powerWatts / ftp : 0;
+  const moving =
+    p.active && (p.speedKmh >= STOP_SPEED_KMH || p.cadenceRpm >= STOP_CADENCE_RPM);
+  const input: WorldInput = {
+    self: {
+      id: 'self',
+      name: p.rider.name,
+      color: p.rider.color,
+      d: p.riding ? p.distanceM : 0,
+      at: known.current.at,
+      v: p.speedKmh,
+      cadence: p.cadenceRpm,
+      moving,
+      lane: p.rider.lane,
+    },
+    others: p.others,
+    riding: p.riding,
+    gradePct: p.gradePct,
+    camera,
+    unit: p.speedUnit,
+    reducedMotion,
+  };
+  const inputRef = useRef(input);
+  inputRef.current = input;
+  const courseRef = useRef(p.courseId);
+  courseRef.current = p.courseId;
 
   useEffect(() => {
+    const saved = window.localStorage.getItem(CAMERA_KEY);
+    if (CAMERAS.some((c) => c.id === saved)) setCamera(saved as CameraMode);
     const mq = window.matchMedia('(prefers-reduced-motion: reduce)');
-    const sync = () => {
-      reducedMotionRef.current = mq.matches;
-    };
+    const sync = () => setReducedMotion(mq.matches);
     sync();
     mq.addEventListener('change', sync);
     return () => mq.removeEventListener('change', sync);
   }, []);
 
   useEffect(() => {
-    let raf = 0;
-    let last = performance.now();
-
-    const tick = (now: number) => {
-      const dt = Math.min(0.05, (now - last) / 1000);
-      last = now;
-
-      const { active: isActive, speedKmh: spd, cadenceRpm: cad } =
-        metricsRef.current;
-      const freeze =
-        reducedMotionRef.current || shouldFreeze(isActive, spd, cad);
-      const target = roadScrollTargetPxS(spd, freeze);
-
-      const ease = freeze ? EASE_OUT : EASE_IN;
-      let vel = velocityRef.current;
-      vel += (target - vel) * Math.min(1, ease * dt);
-      if (Math.abs(vel) < 0.05) vel = 0;
-      velocityRef.current = vel;
-
-      offsetRef.current += vel * dt;
-      const offset = offsetRef.current;
-      const el = rootRef.current;
-      if (el) {
-        el.style.setProperty('--road-offset', `${offset}px`);
-        // Soft left/right parallax on tree/hill layers (classic FPV drift).
-        el.style.setProperty(
-          '--hills-far-offset',
-          `${offset * HILLS_FAR_X_RATIO}px`
-        );
-        el.style.setProperty(
-          '--hills-near-offset',
-          `${offset * HILLS_NEAR_X_RATIO}px`
-        );
-      }
-
-      raf = window.requestAnimationFrame(tick);
+    let gone = false;
+    import('@/lib/cycling/world3d/engine')
+      .then(({ RideEngine: Engine }) => {
+        if (gone || !hostRef.current) return;
+        engineRef.current = new Engine(hostRef.current, inputRef.current, courseRef.current);
+        setLoading(false);
+      })
+      .catch((e) => {
+        console.warn('3D ride view unavailable, using the flat road', e);
+        if (!gone) setFlat(true);
+      });
+    return () => {
+      gone = true;
+      engineRef.current?.dispose();
+      engineRef.current = null;
     };
-
-    raf = window.requestAnimationFrame(tick);
-    return () => window.cancelAnimationFrame(raf);
   }, []);
 
   useEffect(() => {
-    if (!surge) return;
-    const burst = Array.from({ length: 8 }, (_, i) => ({
-      id: Date.now() + i,
-      x: 20 + Math.random() * 60,
-    }));
-    setParticles(burst);
-    const t = window.setTimeout(() => setParticles([]), 700);
-    return () => window.clearTimeout(t);
-  }, [surge]);
+    engineRef.current?.setInput(input);
+  });
+  useEffect(() => {
+    engineRef.current?.setCourse(p.courseId);
+  }, [p.courseId]);
+
+  function nextCamera() {
+    const i = CAMERAS.findIndex((c) => c.id === camera);
+    const next = CAMERAS[(i + 1) % CAMERAS.length]!.id;
+    setCamera(next);
+    window.localStorage.setItem(CAMERA_KEY, next);
+  }
+
+  const effort = p.ftp > 0 ? p.powerWatts / p.ftp : 0;
+  // Reports are up to a second old, so compare where everyone should be by now.
+  const nowM = (r: WorldRider) =>
+    r.moving && typeof performance !== 'undefined'
+      ? r.d + (r.v / 3.6) * Math.min(3, Math.max(0, (performance.now() - r.at) / 1000))
+      : r.d;
+  const myM = nowM(input.self);
+  const board =
+    p.riding && p.others.length
+      ? [{ ...input.self, name: 'You' }, ...p.others]
+          .map((r) => ({ ...r, d: nowM(r), paused: !r.moving }))
+          .sort((a, b) => b.d - a.d)
+      : [];
 
   return (
     <div
-      ref={rootRef}
-      className={`ride-world relative overflow-hidden ${
-        surge ? 'ride-world--surge' : ''
-      }${hrZone != null ? ` ride-world--z${hrZone}` : ''}`}
+      className={`ride-stage ${p.surge ? 'ride-stage--surge' : ''}`}
       style={{
-        ['--ride-lean' as string]: `${lean}deg`,
-        ['--zone-tint' as string]:
-          hrZone != null ? HR_ZONE_TINT[hrZone] : 'transparent',
-        ['--zone-glow' as string]:
-          hrZone != null ? HR_ZONE_GLOW[hrZone] : 'transparent',
+        ['--zone-glow' as string]: p.hrZone != null ? HR_ZONE_GLOW[p.hrZone] : 'transparent',
       }}
-      data-hr-bpm={hrBpm != null ? Math.round(hrBpm) : undefined}
     >
-      <div className="ride-world__sky" />
-      <div className="ride-world__haze" />
-      <div className="ride-world__hills ride-world__hills--far" />
-      <div className="ride-world__hills ride-world__hills--near" />
-
-      <div className="ride-world__lean">
-        <div className="ride-world__horizon-line" />
-        <div className="ride-world__ground">
-          <div className="ride-world__road">
-            <div className="ride-world__asphalt" />
-            <div className="ride-world__tread" aria-hidden />
-            <div className="ride-world__vanishing" />
-            <div className="ride-world__edge ride-world__edge--left" />
-            <div className="ride-world__edge ride-world__edge--right" />
-            <div className="ride-world__lane" />
-            <div className="ride-world__markers ride-world__markers--left" />
-            <div className="ride-world__markers ride-world__markers--right" />
-          </div>
-        </div>
-      </div>
-
-      <div className="ride-world__cockpit" aria-hidden>
-        <div className="ride-world__stem" />
-        <div className="ride-world__bar">
-          <span className="ride-world__hood ride-world__hood--left" />
-          <span className="ride-world__hood ride-world__hood--right" />
-        </div>
-      </div>
-
-      {effort >= 1 && (
-        <span className="ride-world__effort-tag font-mono text-[10px] uppercase tracking-widest text-accent">
-          {effort >= 1.2 ? 'On another level' : 'Above FTP'}
-        </span>
-      )}
-
-      <div className="ride-world__zone" />
-
-      {particles.map((p) => (
-        <span
-          key={p.id}
-          className="ride-world__particle"
-          style={{ left: `${p.x}%` }}
+      {flat ? (
+        <RideWorldFlat
+          active={p.active}
+          speedKmh={p.speedKmh}
+          cadenceRpm={p.cadenceRpm}
+          powerWatts={p.powerWatts}
+          ftp={p.ftp}
+          gradePct={p.gradePct}
+          hrBpm={p.hrBpm}
+          hrZone={p.hrZone}
+          surge={p.surge}
         />
-      ))}
+      ) : (
+        <div
+          ref={hostRef}
+          className="absolute inset-0"
+          role="img"
+          aria-label="Cartoon view of your cyclist riding through the course"
+        />
+      )}
+      {!flat && loading ? (
+        <p className="ride-stage__loading font-sans">Building the world…</p>
+      ) : null}
+      <div className="ride-stage__zone" aria-hidden />
 
-      <div className="ride-world__hud absolute bottom-2 left-3 right-3 flex justify-between font-mono text-[10px] uppercase tracking-wider text-muted/80">
-        <button
-          type="button"
-          onClick={onToggleSpeedUnit}
-          className="ride-world__speed-btn hover:text-text transition-colors"
-          title="Toggle km/h ↔ mph"
-        >
-          {formatSpeed(speedKmh, speedUnit, 0)}
-        </button>
-        <span>
-          {gradePct >= 0 ? '+' : ''}
-          {gradePct.toFixed(1)}%
-        </span>
-        <span>{Math.round(cadenceRpm)} rpm</span>
+      {p.countdown != null ? (
+        <div className="ride-stage__count" role="status">
+          <span key={p.countdown} className="font-display">
+            {p.countdown > 0 ? p.countdown : 'Ride!'}
+          </span>
+        </div>
+      ) : null}
+
+      <div className="ride-stage__foot">
+        {board.length ? (
+          <ol className="ride-stage__board font-sans" aria-label="Riders">
+            {board.map((r) => {
+              const gap = Math.round(r.d - myM);
+              return (
+                <li key={r.id} className={r.id === 'self' ? 'is-self' : ''}>
+                  <i style={{ background: colorCss(r.color) }} aria-hidden />
+                  <b>{r.name}</b>
+                  <span className="font-mono">
+                    {r.id === 'self' ? '' : r.paused ? 'stopped' : formatGap(gap, p.speedUnit)}
+                  </span>
+                </li>
+              );
+            })}
+          </ol>
+        ) : null}
+        <div className="ride-stage__hud font-mono">
+          <button type="button" onClick={p.onToggleSpeedUnit} title="Toggle km/h ↔ mph">
+            {formatSpeed(p.speedKmh, p.speedUnit, 0)}
+          </button>
+          <span>
+            {p.gradePct >= 0 ? '+' : ''}
+            {p.gradePct.toFixed(1)}%
+          </span>
+          <span>{Math.round(p.cadenceRpm)} rpm</span>
+          {effort >= 1 ? (
+            <span className="text-accent">{effort >= 1.2 ? 'On another level' : 'Above FTP'}</span>
+          ) : null}
+          {!flat && p.riding ? (
+            <button type="button" className="ml-auto" onClick={nextCamera} title="Change camera">
+              View: {CAMERAS.find((c) => c.id === camera)!.label}
+            </button>
+          ) : null}
+        </div>
       </div>
     </div>
   );
+}
+
+function formatGap(m: number, unit: SpeedUnit): string {
+  const sign = m > 0 ? '+' : m < 0 ? '−' : '';
+  const a = Math.abs(m);
+  if (unit === 'mph') {
+    const ft = a * 3.28084;
+    return ft < 1000 ? `${sign}${Math.round(ft)} ft` : `${sign}${(a / 1609.34).toFixed(1)} mi`;
+  }
+  return a < 1000 ? `${sign}${a} m` : `${sign}${(a / 1000).toFixed(1)} km`;
 }

@@ -1,6 +1,7 @@
 'use client';
 
 import { useEffect } from 'react';
+import { afterAuthPath } from '@/lib/ride/room-code';
 import { PWA_SESSION_STORAGE_KEY } from '@/lib/pwa-session';
 
 const ATTEMPT_KEY = 'apex.pwa.restoreAttempt';
@@ -10,7 +11,10 @@ function dashboardTarget(): string {
   if (typeof window === 'undefined') return '/dashboard';
   const path = window.location.pathname;
   // If we already restored while sitting on login, go to the app — do not reload login.
-  if (path.startsWith('/auth/')) return '/dashboard';
+  // A group-ride invite keeps its room code through the restore.
+  if (path.startsWith('/auth/')) {
+    return afterAuthPath(new URLSearchParams(window.location.search).get('room'));
+  }
   if (path === '/pwa') return '/dashboard';
   return `${path}${window.location.search}` || '/dashboard';
 }

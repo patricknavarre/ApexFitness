@@ -56,6 +56,10 @@ import { WorkoutPicker } from '@/components/cycling/WorkoutPicker';
 import { CourseClimbHud, WorkoutIntervalHud } from '@/components/cycling/SessionHuds';
 import { ElevationProfileOverlay } from '@/components/cycling/ElevationProfileOverlay';
 import { HrProfileOverlay } from '@/components/cycling/HrProfileOverlay';
+import { GroupLobby } from '@/components/cycling/GroupLobby';
+import { laneFor, useGroupRide } from '@/hooks/useGroupRide';
+import type { GoSignal, RiderProfile } from '@/lib/ride/group-room';
+import { cleanRoomCode } from '@/lib/ride/room-code';
 
 type Phase = 'idle' | 'connected' | 'riding' | 'saving';
 type ControlMode = 'free' | 'erg' | 'sim' | 'course' | 'workout';
@@ -85,6 +89,18 @@ type RideSummary = {
   maxHeartRateBpm: number | null;
   lapCount?: number;
 };
+
+const RIDER_KEY = 'apex.ride.rider';
+
+function loadRider(): RiderProfile | null {
+  try {
+    const o = JSON.parse(window.localStorage.getItem(RIDER_KEY) ?? 'null');
+    if (typeof o?.name !== 'string' || !(o.color >= 0 && o.color <= 7)) return null;
+    return { name: o.name.slice(0, 14), color: Math.floor(o.color) };
+  } catch {
+    return null;
+  }
+}
 
 function formatDuration(sec: number): string {
   const m = Math.floor(sec / 60);
@@ -200,6 +216,18 @@ export function RideSession() {
   const [workoutFinished, setWorkoutFinished] = useState(false);
   const [trainerGradeLive, setTrainerGradeLive] = useState(false);
   const [paused, setPaused] = useState(false);
+  const [rider, setRider] = useState<RiderProfile>({ name: '', color: 0 });
+  /** Set from the group countdown until this rider is back in the lobby. */
+  const [rideId, setRideId] = useState<string | null>(null);
+  const [countdown, setCountdown] = useState<number | null>(null);
+  const stageRef = useRef<HTMLDivElement>(null);
+  const phaseRef = useRef<Phase>('idle');
+  phaseRef.current = phase;
+  const liveRef = useRef<IndoorBikeSample>({});
+  liveRef.current = live;
+
+  const group = useGroupRide(handleGo);
+  const { room, roomRef } = group;
 
   const ridesCacheRef = useRef<
     {
@@ -237,6 +265,8 @@ export function RideSession() {
   const energyRef = useRef<number | null>(null);
   const distanceRef = useRef(0);
   const lastTickRef = useRef<number | null>(null);
+  /** Trainer's own odometer at the last sample, when it has one. */
+  const lastOdometerRef = useRef<number | null>(null);
   const rideStartRef = useRef<number | null>(null);
   /** Monotonic ride clock — ignores laptop sleep / tab freeze wall-clock jumps. */
   const rideElapsedMsRef = useRef(0);
@@ -299,6 +329,13 @@ export function RideSession() {
     ftpRef.current = prefs.ftp;
     maxHrSettingRef.current = prefs.maxHr;
     void loadRecent();
+    const savedRider = loadRider();
+    const me: RiderProfile = savedRider ?? {
+      name: '',
+      color: Math.floor(Math.random() * 8),
+    };
+    setRider(me);
+    let gone = false;
     void fetch('/api/user/me')
       .then((r) => (r.ok ? r.json() : null))
       .then((u) => {
@@ -308,10 +345,22 @@ export function RideSession() {
           setMaxHrSetting(mh);
           maxHrSettingRef.current = mh;
         }
+        if (!savedRider && typeof u.name === 'string') {
+          me.name = u.name.trim().split(/\s+/)[0]?.slice(0, 14) ?? '';
+          if (!gone) setRider({ ...me });
+        }
       })
-      .catch(() => undefined);
+      .catch(() => undefined)
+      .finally(() => {
+        // Keep the jersey we picked for them, so it's the same next time.
+        if (!savedRider && !gone) window.localStorage.setItem(RIDER_KEY, JSON.stringify(me));
+        // Arrived from an invite link: straight into the lobby.
+        const code = cleanRoomCode(new URLSearchParams(window.location.search).get('room'));
+        if (code && !gone) void group.join(code, me);
+      });
 
     return () => {
+      gone = true;
       stopTimer();
       connectionRef.current?.disconnect();
       connectionRef.current = null;
@@ -325,6 +374,87 @@ export function RideSession() {
     ftpRef.current = ftp;
     maxHrSettingRef.current = maxHrSetting;
   }, [ftp, maxHrSetting]);
+
+  const inRoom = room != null;
+  const isHost = room?.isHost ?? false;
+  const roomCourseId = room?.courseId ?? null;
+
+  function updateRider(next: RiderProfile) {
+    setRider(next);
+    window.localStorage.setItem(RIDER_KEY, JSON.stringify(next));
+    roomRef.current?.setProfile({ ...next, name: next.name.trim() || 'Rider' });
+  }
+
+  // The host's course is everyone's course.
+  useEffect(() => {
+    if (inRoom && isHost) roomRef.current?.setCourse(courseId);
+  }, [inRoom, isHost, courseId, roomRef]);
+  useEffect(() => {
+    if (!inRoom || isHost || phaseRef.current === 'riding') return;
+    setCourseId(roomCourseId);
+    if (roomCourseId) setWorkoutId(null);
+  }, [inRoom, isHost, roomCourseId]);
+
+  /** Everyone was ready and someone pressed Ride. */
+  function handleGo(go: GoSignal) {
+    if (!connectionRef.current || phaseRef.current !== 'connected') {
+      roomRef.current?.back();
+      return;
+    }
+    setCourseId(go.courseId);
+    courseIdRef.current = go.courseId;
+    if (go.courseId) setWorkoutId(null);
+    setCelebration(null);
+    setRideId(go.rid);
+    setCountdown(3);
+  }
+
+  const startRideRef = useRef<() => void>(() => undefined);
+  startRideRef.current = handleStartRide;
+  useEffect(() => {
+    if (countdown == null) return;
+    // The lobby has just folded away, so the view has moved.
+    if (countdown === 3) stageRef.current?.scrollIntoView({ block: 'start' });
+    const t = window.setTimeout(() => {
+      if (countdown === 1) startRideRef.current();
+      setCountdown(countdown > 0 ? countdown - 1 : null);
+    }, 1000);
+    return () => window.clearTimeout(t);
+  }, [countdown]);
+
+  // Ride over, or trainer gone: back to the lobby, and not ready.
+  useEffect(() => {
+    if (phase === 'riding' || phase === 'saving') return;
+    if (rideId && (countdown == null || phase === 'idle')) {
+      setRideId(null);
+      setCountdown(null);
+      roomRef.current?.back();
+    } else if (phase === 'idle') {
+      roomRef.current?.setReady(false);
+    }
+  }, [phase, rideId, countdown, roomRef]);
+
+  // Room gone during the countdown: don't start a ride nobody else is on.
+  useEffect(() => {
+    if (inRoom || !rideId) return;
+    if (phaseRef.current !== 'riding' && phaseRef.current !== 'saving') setCountdown(null);
+  }, [inRoom, rideId]);
+
+  // Tell the others where we are.
+  useEffect(() => {
+    if (!inRoom || !rideId || phase !== 'riding') return;
+    const send = () =>
+      roomRef.current?.sendPresence({
+        rid: rideId,
+        d: distanceRef.current,
+        v: pausedRef.current ? 0 : (liveRef.current.speedKmh ?? 0),
+        c: pausedRef.current ? 0 : (liveRef.current.cadenceRpm ?? 0),
+        paused: pausedRef.current,
+      });
+    send();
+    const id = window.setInterval(send, 250);
+    return () => window.clearInterval(id);
+  }, [inRoom, rideId, phase, roomRef]);
 
   async function loadRecent() {
     try {
@@ -686,6 +816,7 @@ export function RideSession() {
     energyRef.current = null;
     distanceRef.current = 0;
     lastTickRef.current = null;
+    lastOdometerRef.current = null;
     rideStartRef.current = null;
     rideElapsedMsRef.current = 0;
     lastPerfTickRef.current = null;
@@ -882,9 +1013,15 @@ export function RideSession() {
 
     const now = performance.now();
     if (typeof sample.distanceMeters === 'number' && sample.distanceMeters >= 0) {
-      distanceRef.current = sample.distanceMeters;
-      setDistanceM(sample.distanceMeters);
-    } else if (typeof sample.speedKmh === 'number' && sample.speedKmh >= 0) {
+      // Count from the start of this ride: the odometer includes any warm-up,
+      // which would put a rider ahead of the group before it sets off.
+      const prev = lastOdometerRef.current;
+      if (prev != null && sample.distanceMeters > prev) {
+        distanceRef.current += sample.distanceMeters - prev;
+        setDistanceM(distanceRef.current);
+      }
+      lastOdometerRef.current = sample.distanceMeters;
+    } else if (lastOdometerRef.current == null && typeof sample.speedKmh === 'number' && sample.speedKmh >= 0) {
       const speedMs = sample.speedKmh / 3.6;
       if (lastTickRef.current != null) {
         const dt = (now - lastTickRef.current) / 1000;
@@ -1042,6 +1179,7 @@ export function RideSession() {
     setPaused(false);
     lastPerfTickRef.current = performance.now();
     lastTickRef.current = null;
+    lastOdometerRef.current = null;
     if (connectionRef.current?.canControl) {
       try {
         await connectionRef.current.ensureReady();
@@ -1347,16 +1485,45 @@ export function RideSession() {
   const zone: HrZone | null =
     displayHr != null ? hrZone(displayHr, maxHrSetting) : null;
   const rideLevel = levelFromXp(totalRideXp);
+  const onCourse = phase === 'riding' || phase === 'saving';
+  const others = group.othersFor(rideId);
+  const lane = room
+    ? laneFor([room.selfId, ...others.map((o) => o.id)], room.selfId)
+    : 1.3;
 
   return (
-    <div className="max-w-3xl space-y-8">
-      <div>
+    <div className="max-w-3xl flex flex-col gap-8">
+      <div className="order-[-3]">
         <h1 className="font-display text-3xl text-accent uppercase tracking-wide">
           Virtual ride
         </h1>
         <p className="font-sans text-sm text-muted mt-1">
           Trainer + Amazfit/HR strap, live zones, ERG/SIM, laps — earn XP and badges as you ride.
         </p>
+      </div>
+
+      <div className="order-[-2]">
+        <GroupLobby
+          profile={rider}
+          onProfile={updateRider}
+          room={room}
+          busy={group.busy}
+          notice={group.notice}
+          riding={onCourse || countdown != null}
+          trainerConnected={phase === 'connected'}
+          bleOk={bleOk}
+          onConnectTrainer={() => void handleConnectTrainer()}
+          onMockTrainer={handleMockTrainer}
+          onOpen={() =>
+            void group.open({ ...rider, name: rider.name.trim() || 'Rider' }, courseId)
+          }
+          onJoin={(code) =>
+            void group.join(code, { ...rider, name: rider.name.trim() || 'Rider' })
+          }
+          onLeave={group.leave}
+          onReady={(v) => roomRef.current?.setReady(v)}
+          onRide={() => roomRef.current?.go()}
+        />
       </div>
 
       <section className="rounded-card border border-accent/35 bg-card p-4 md:p-5 shadow-glow relative overflow-hidden">
@@ -1531,7 +1698,7 @@ export function RideSession() {
 
       <CoursePicker
         selectedId={courseId}
-        disabled={phase === 'riding' || phase === 'saving'}
+        disabled={onCourse || countdown != null || (inRoom && !isHost)}
         onSelect={(id) => {
           setCourseId(id);
           if (id) setWorkoutId(null);
@@ -1541,15 +1708,22 @@ export function RideSession() {
       <WorkoutPicker
         selectedId={workoutId}
         ftp={ftp}
-        disabled={phase === 'riding' || phase === 'saving'}
+        disabled={
+          onCourse || countdown != null || (inRoom && !isHost && roomCourseId != null)
+        }
         onSelect={(id) => {
           setWorkoutId(id);
           if (id) setCourseId(null);
         }}
       />
 
-      <section className="rounded-card border border-border bg-card p-4 md:p-6 space-y-4 relative">
-        <div className="relative">
+      {/* In a room the ride view moves up under the lobby, to show the line-up. */}
+      <section
+        className={`rounded-card border border-border bg-card p-4 md:p-6 space-y-4 relative ${
+          inRoom || rideId ? 'order-[-1]' : ''
+        }`}
+      >
+        <div ref={stageRef} className="relative scroll-mt-4">
           <RideWorldPanel
             hrBpm={displayHr}
             hrZone={zone}
@@ -1561,6 +1735,12 @@ export function RideSession() {
           >
             <RideWorld
               active={phase === 'riding' && !paused}
+              riding={onCourse}
+              courseId={workoutId ? null : courseId}
+              distanceM={distanceM}
+              rider={{ ...rider, name: rider.name.trim() || 'You', lane }}
+              others={others}
+              countdown={countdown}
               speedKmh={speed}
               cadenceRpm={cadence}
               powerWatts={power}
@@ -1589,7 +1769,7 @@ export function RideSession() {
             ) : null}
             <RideEventToasts events={hudEvents} onDismiss={dismissEvent} />
             <RideMomentOverlay moment={rideMoment} onDismiss={dismissMoment} />
-            {courseId && getRideCourse(courseId) && !workoutId ? (
+            {courseId && getRideCourse(courseId) && !workoutId && (onCourse || !inRoom) ? (
               <ElevationProfileOverlay
                 course={getRideCourse(courseId)!}
                 distanceM={distanceM}
@@ -1599,7 +1779,7 @@ export function RideSession() {
                 distanceUnit={speedUnit}
               />
             ) : null}
-            {phase === 'riding' ? (
+            {phase === 'riding' && (hrDeviceName || liveStats.maxHr > 0) ? (
               <HrProfileOverlay
                 samples={hrSeries}
                 avgHr={liveStats.avgHr}
@@ -1631,7 +1811,7 @@ export function RideSession() {
         )}
 
         <div className="flex flex-wrap items-center gap-2">
-          {phase === 'connected' && (
+          {phase === 'connected' && !inRoom && countdown == null && (
             <button
               type="button"
               onClick={handleStartRide}

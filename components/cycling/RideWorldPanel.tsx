@@ -96,8 +96,8 @@ export function RideWorldPanel({
   const expand = useCallback(() => {
     setMode('expanded');
     setPos((prev) => {
-      const w = Math.min(window.innerWidth - 32, 960);
-      const h = Math.min(window.innerHeight - 48, 560);
+      const w = Math.min(window.innerWidth - 24, 1180);
+      const h = Math.min(window.innerHeight - 24, 760);
       return clampPosition(prev.x, prev.y, w, h);
     });
   }, []);

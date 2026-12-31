@@ -582,6 +582,134 @@ select {
   }
 }
 
+/* —— 3D ride view —— */
+.ride-stage {
+  position: relative;
+  height: 100%;
+  overflow: hidden;
+  background: linear-gradient(180deg, #3fa9f5, #d3f0ff 55%, #8fd45f 55%);
+}
+
+.ride-stage__loading {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  font-size: 0.875rem;
+  color: #1c2c3a;
+}
+
+/* Heart-rate zone glows round the edge instead of tinting the picture. */
+.ride-stage__zone {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  box-shadow: inset 0 0 36px var(--zone-glow, transparent);
+  transition: box-shadow 0.45s ease;
+}
+
+.ride-stage--surge .ride-stage__zone {
+  box-shadow:
+    inset 0 0 0 3px var(--accent),
+    inset 0 0 48px var(--accent);
+}
+
+.ride-stage__count {
+  position: absolute;
+  inset: 0;
+  z-index: 14;
+  display: grid;
+  place-items: center;
+  pointer-events: none;
+}
+
+.ride-stage__count span {
+  font-size: clamp(6rem, 22vw, 10rem);
+  line-height: 1;
+  color: #fff;
+  -webkit-text-stroke: 10px #2a2738;
+  paint-order: stroke fill;
+  animation: ride-count 0.45s cubic-bezier(0.2, 0.9, 0.3, 1);
+}
+
+@keyframes ride-count {
+  from {
+    opacity: 0;
+    transform: scale(1.5);
+  }
+}
+
+.ride-stage__foot {
+  position: absolute;
+  left: 0.65rem;
+  right: 0.65rem;
+  bottom: 0.6rem;
+  z-index: 6;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 0.4rem;
+}
+
+.ride-stage__board {
+  padding: 0.35rem 0.6rem;
+  border-radius: 10px;
+  background: color-mix(in srgb, var(--card) 84%, transparent);
+  font-size: 12px;
+  line-height: 1.55;
+  color: var(--text);
+}
+
+.ride-stage__board li {
+  display: flex;
+  align-items: center;
+  gap: 0.45rem;
+}
+
+.ride-stage__board i {
+  width: 9px;
+  height: 9px;
+  border-radius: 999px;
+}
+
+.ride-stage__board b {
+  font-weight: 500;
+  min-width: 5.5rem;
+}
+
+.ride-stage__board .is-self b {
+  color: var(--accent);
+  font-weight: 700;
+}
+
+.ride-stage__board span {
+  margin-left: auto;
+  font-size: 11px;
+}
+
+.ride-stage__hud {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.25rem 1.1rem;
+  width: 100%;
+  padding: 0.4rem 0.75rem;
+  border-radius: 10px;
+  background: color-mix(in srgb, var(--card) 84%, transparent);
+  font-size: 12px;
+  color: var(--text);
+}
+
+.ride-stage__hud button {
+  padding: 0.25rem 0;
+  color: inherit;
+  cursor: pointer;
+}
+
+.ride-stage__hud button:hover {
+  color: var(--accent);
+}
+
 /* —— Ride world floating panel + HR zone chrome —— */
 .ride-world-panel {
   --zone-frame: var(--border);
@@ -605,7 +733,7 @@ select {
 .ride-world-panel--expanded {
   position: fixed;
   z-index: 40;
-  width: min(960px, calc(100vw - 24px));
+  width: min(1180px, calc(100vw - 40px));
   max-height: calc(100vh - 24px);
   display: flex;
   flex-direction: column;
@@ -790,12 +918,12 @@ select {
 
 .ride-world-panel__stage {
   position: relative;
-  height: 300px;
+  height: 420px;
   overflow: hidden;
 }
 
 .ride-world-panel--expanded .ride-world-panel__stage {
-  height: min(52vh, 480px);
+  height: min(66vh, 660px);
   flex: 1 1 auto;
   min-height: 280px;
 }
@@ -969,7 +1097,7 @@ select {
   }
 
   .ride-world-panel__stage {
-    height: 260px;
+    height: 380px;
   }
 
   .ride-world-panel--expanded {
@@ -994,8 +1122,13 @@ select {
     transition: none;
   }
 
-  .ride-moment {
+  .ride-moment,
+  .ride-stage__zone {
     transition: none;
+  }
+
+  .ride-stage__count span {
+    animation: none;
   }
 }
 
@@ -1197,7 +1330,8 @@ select {
   align-items: center;
   justify-content: center;
   pointer-events: none;
-  padding: 1rem;
+  /* Sits above the rider, not over them. */
+  padding: 1rem 1rem 26%;
 }
 
 .ride-moment {
