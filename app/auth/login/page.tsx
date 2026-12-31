@@ -5,6 +5,7 @@ import { signIn, getSession } from 'next-auth/react';
 import Link from 'next/link';
 import { useSearchParams } from 'next/navigation';
 import { PWA_SESSION_STORAGE_KEY } from '@/lib/pwa-session';
+import { afterAuthPath, cleanRoomCode, withRoom } from '@/lib/ride/room-code';
 import { AppCard } from '@/components/ui/AppCard';
 import { AppButton } from '@/components/ui/AppButton';
 
@@ -14,6 +15,8 @@ function LoginForm() {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
   const searchParams = useSearchParams();
+  const room = cleanRoomCode(searchParams.get('room'));
+  const destination = afterAuthPath(room);
   const registered = searchParams.get('registered');
   const sessionRedirect = searchParams.get('session') === 'redirect';
   const [restoring, setRestoring] = useState(false);
@@ -27,7 +30,7 @@ function LoginForm() {
         const session = await getSession();
         if (cancelled) return;
         if (session?.user) {
-          window.location.replace('/dashboard');
+          window.location.replace(destination);
           return;
         }
       } catch {
@@ -52,7 +55,7 @@ function LoginForm() {
       cancelled = true;
       if (timer) window.clearTimeout(timer);
     };
-  }, []);
+  }, [destination]);
 
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
@@ -63,7 +66,7 @@ function LoginForm() {
         email,
         password,
         redirect: false,
-        callbackUrl: '/dashboard',
+        callbackUrl: destination,
       });
       setLoading(false);
       if (res?.error) {
@@ -83,7 +86,7 @@ function LoginForm() {
         } catch {
           /* backup is optional; the dashboard keepalive retries */
         }
-        window.location.href = res?.url || '/dashboard';
+        window.location.href = res?.url || destination;
         return;
       }
       setError(
@@ -118,6 +121,11 @@ function LoginForm() {
           <h1 className="font-display text-3xl text-accent uppercase tracking-wide text-center">
             Sign in
           </h1>
+          {room && (
+            <p className="font-sans text-tan text-sm text-center mt-2">
+              Sign in to join group ride <strong>{room}</strong>.
+            </p>
+          )}
           {registered && (
             <p className="font-sans text-accent text-sm text-center mt-2">
               Account created. Sign in below.
@@ -165,13 +173,13 @@ function LoginForm() {
           <AppButton
             variant="secondary"
             className="w-full mt-4 py-3 font-medium normal-case tracking-normal"
-            onClick={() => signIn('google', { callbackUrl: '/dashboard' })}
+            onClick={() => signIn('google', { callbackUrl: destination })}
           >
             Continue with Google
           </AppButton>
           <p className="font-sans text-muted text-sm text-center mt-6">
             Don&apos;t have an account?{' '}
-            <Link href="/auth/signup" className="text-accent hover:underline">
+            <Link href={withRoom('/auth/signup', room)} className="text-accent hover:underline">
               Sign up
             </Link>
           </p>

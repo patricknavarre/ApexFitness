@@ -1,9 +1,9 @@
 'use client';
 
-import { useState } from 'react';
-import Link from 'next/link';
-import { useRouter } from 'next/navigation';
+import { Suspense, useState } from 'react';
+import { useRouter, useSearchParams } from 'next/navigation';
 import { signIn } from 'next-auth/react';
+import { afterAuthPath, cleanRoomCode, withRoom } from '@/lib/ride/room-code';
 import { AppCard } from '@/components/ui/AppCard';
 import { AppButton } from '@/components/ui/AppButton';
 
@@ -14,8 +14,10 @@ const GOALS = [
   'general fitness',
 ];
 
-export default function SignupPage() {
+function SignupForm() {
   const router = useRouter();
+  const room = cleanRoomCode(useSearchParams().get('room'));
+  const destination = afterAuthPath(room);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
   const [form, setForm] = useState({
@@ -62,17 +64,17 @@ export default function SignupPage() {
         email: form.email,
         password: form.password,
         redirect: false,
-        callbackUrl: '/dashboard',
+        callbackUrl: destination,
       });
       if (signInRes?.url) {
         window.location.href = signInRes.url;
         return;
       }
       if (!signInRes?.error && !signInRes?.url) {
-        window.location.href = '/dashboard';
+        window.location.href = destination;
         return;
       }
-      router.push('/auth/login?registered=1');
+      router.push(withRoom('/auth/login?registered=1', room));
     } catch {
       setError('Something went wrong.');
     }
@@ -84,8 +86,22 @@ export default function SignupPage() {
       <div className="w-full max-w-md">
         <AppCard padding="lg" className="p-8">
           <h1 className="font-display text-3xl text-accent uppercase tracking-wide text-center">
-            Create account
+            {room ? 'Join the ride' : 'Create account'}
           </h1>
+          {room && (
+            <p className="font-sans text-tan text-sm text-center mt-2">
+              You&apos;re invited to group ride <strong>{room}</strong>. Create a
+              free account and we&apos;ll take you straight to the lobby. Only
+              email and password are required.
+            </p>
+          )}
+          <AppButton
+            href={withRoom('/auth/login', room)}
+            variant="secondary"
+            className="w-full mt-5 py-3 font-medium normal-case tracking-normal"
+          >
+            Already have an account? Log in
+          </AppButton>
           {error && (
             <p className="font-sans text-accent2 text-sm text-center mt-2">{error}</p>
           )}
@@ -197,18 +213,26 @@ export default function SignupPage() {
           <AppButton
             variant="secondary"
             className="w-full mt-4 py-3 font-medium normal-case tracking-normal"
-            onClick={() => signIn('google', { callbackUrl: '/dashboard' })}
+            onClick={() => signIn('google', { callbackUrl: destination })}
           >
             Continue with Google
           </AppButton>
-          <p className="font-sans text-muted text-sm text-center mt-6">
-            Already have an account?{' '}
-            <Link href="/auth/login" className="text-accent hover:underline">
-              Sign in
-            </Link>
-          </p>
         </AppCard>
       </div>
     </main>
+  );
+}
+
+export default function SignupPage() {
+  return (
+    <Suspense
+      fallback={
+        <main className="min-h-screen flex items-center justify-center">
+          <div className="bg-card border border-border rounded-card p-8 w-full max-w-md animate-pulse h-80" />
+        </main>
+      }
+    >
+      <SignupForm />
+    </Suspense>
   );
 }

@@ -25,6 +25,9 @@ export function DailyStoicGate() {
   const [meditation, setMeditation] = useState<DailyStoicResponse | null>(null);
 
   useEffect(() => {
+    // Friends following a group-ride invite go straight to the lobby; it can wait.
+    if (new URLSearchParams(window.location.search).has('room')) return;
+
     const today = todayKey();
     try {
       if (localStorage.getItem(STORAGE_KEY) === today) return;
