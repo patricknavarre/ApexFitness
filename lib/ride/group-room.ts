@@ -6,13 +6,14 @@
  */
 import type { DataConnection, Peer as PeerType, PeerOptions } from 'peerjs';
 import { getRideCourse } from './courses';
+import { cleanProfile, num, type RiderProfile } from './profile';
 import { newRoomCode } from './room-code';
 
 export const MAX_RIDERS = 8;
 const PREFIX = 'apexride-';
 const TIMEOUT_MS = 20_000;
 
-export type RiderProfile = { name: string; color: number };
+export type { RiderProfile };
 export type LobbyRider = RiderProfile & { ready: boolean; out: boolean };
 
 /** What a riding browser broadcasts a few times a second. */
@@ -26,6 +27,9 @@ export type RidePresence = {
   /** rpm */
   c: number;
   paused: boolean;
+  /** Finish time in seconds once over the line. */
+  f: number | null;
+  mock: boolean;
 };
 
 export type RoomState = {
@@ -49,15 +53,6 @@ export type RoomEvents = {
 type Msg = { k?: unknown; [key: string]: unknown };
 type HostRider = LobbyRider & { seen: number };
 
-const num = (v: unknown, lo: number, hi: number) =>
-  typeof v === 'number' && Number.isFinite(v) ? Math.min(hi, Math.max(lo, v)) : lo;
-
-export function cleanProfile(p: unknown): RiderProfile {
-  const o = (p ?? {}) as Record<string, unknown>;
-  const name = typeof o.name === 'string' ? o.name.trim().slice(0, 14) : '';
-  return { name: name || 'Rider', color: Math.floor(num(o.color, 0, 7)) };
-}
-
 function cleanPresence(p: unknown): RidePresence | null {
   if (!p || typeof p !== 'object') return null;
   const o = p as Record<string, unknown>;
@@ -68,6 +63,8 @@ function cleanPresence(p: unknown): RidePresence | null {
     v: num(o.v, 0, 130),
     c: num(o.c, 0, 220),
     paused: o.paused === true,
+    f: typeof o.f === 'number' && o.f > 0 ? num(o.f, 0, 1e5) : null,
+    mock: o.mock === true,
   };
 }
 

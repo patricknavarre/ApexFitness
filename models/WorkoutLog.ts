@@ -42,6 +42,13 @@ const WorkoutLogSchema = new Schema({
   courseId: String,
   courseCompleted: { type: Boolean, default: false },
   elevationGainMeters: Number,
+  /** Start line to finish line in seconds, pauses included. For leaderboards. */
+  courseFinishSeconds: Number,
+  /** Shared by everyone who started a group ride together. */
+  groupRideId: { type: String, index: true, sparse: true },
+  /** Name and jersey shown to friends, as chosen in the lobby. */
+  riderName: String,
+  riderColor: Number,
   workoutId: String,
   workoutCompleted: { type: Boolean, default: false },
   /** Wall-clock seconds spent paused (not counted in duration). */

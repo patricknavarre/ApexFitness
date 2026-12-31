@@ -22,6 +22,8 @@ export type WorldRider = {
   moving: boolean;
   /** Metres right of the centre line. Agreed by everyone in the group. */
   lane: number;
+  /** Finish time in seconds, once over the line. */
+  finished?: number | null;
 };
 
 export type WorldInput = {
