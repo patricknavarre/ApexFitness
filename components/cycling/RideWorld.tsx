@@ -9,6 +9,7 @@ import type {
   WorldRider,
 } from '@/lib/cycling/world3d/engine';
 import { colorCss } from '@/lib/cycling/world3d/colors';
+import { formatFinish } from '@/lib/ride/finish';
 import {
   formatSpeed,
   HR_ZONE_GLOW,
@@ -43,6 +44,8 @@ type Props = {
   speedUnit: SpeedUnit;
   onToggleSpeedUnit: () => void;
   rider: { name: string; color: number; lane: number };
+  /** This rider's finish time in seconds, once over the line. */
+  finished: number | null;
   others: WorldRider[];
   /** 3, 2, 1 before a group start. */
   countdown: number | null;
@@ -75,6 +78,7 @@ export function RideWorld(p: Props) {
       cadence: p.cadenceRpm,
       moving,
       lane: p.rider.lane,
+      finished: p.finished,
     },
     others: p.others,
     riding: p.riding,
@@ -195,7 +199,7 @@ export function RideWorld(p: Props) {
                   <i style={{ background: colorCss(r.color) }} aria-hidden />
                   <b>{r.name}</b>
                   <span className="font-mono">
-                    {r.id === 'self' ? '' : r.paused ? 'stopped' : formatGap(gap, p.speedUnit)}
+                    {r.finished ? formatFinish(r.finished) : r.id === 'self' ? '' : r.paused ? 'stopped' : formatGap(gap, p.speedUnit)}
                   </span>
                 </li>
               );

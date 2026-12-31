@@ -50,7 +50,7 @@ export function useGroupRide(onGo: (go: GoSignal) => void) {
                 // The host repeats old news; only a real change is fresh.
                 const old = prev[id];
                 const same =
-                  old && old.p.rid === p.rid && old.p.d === p.d && old.p.v === p.v && old.p.paused === p.paused;
+                  old && old.p.rid === p.rid && old.p.d === p.d && old.p.v === p.v && old.p.paused === p.paused && old.p.f === p.f;
                 return [id, same ? old : { p, at: now }];
               })
             )
@@ -132,9 +132,10 @@ export function useGroupRide(onGo: (go: GoSignal) => void) {
           cadence: h?.p.c ?? 0,
           moving: Boolean(h && !h.p.paused && h.p.v > 1),
           lane: laneFor(ids, id),
+          finished: h?.p.f ?? null,
         };
       });
   }
 
-  return { room, roomRef, busy, notice, open, join, leave, othersFor };
+  return { room, heard, roomRef, busy, notice, open, join, leave, othersFor };
 }

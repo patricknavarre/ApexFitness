@@ -3,6 +3,8 @@ import { auth } from '@/lib/auth';
 import { connectDB } from '@/lib/mongodb';
 import WorkoutLog from '@/models/WorkoutLog';
 import { getCardioOption } from '@/lib/cardio';
+import { cleanFinishSeconds } from '@/lib/ride/finish';
+import { cleanProfile } from '@/lib/ride/profile';
 import { xpFromRide } from '@/lib/ride/xp';
 import { getRideWorkout, workoutTotalSeconds } from '@/lib/ride/workouts';
 
@@ -115,6 +117,9 @@ export async function POST(req: Request) {
       pausedSeconds,
       powerSeries,
       hrSeries,
+      courseFinishSeconds,
+      groupRideId,
+      rider,
     } = body as {
       durationSeconds?: number;
       avgPowerWatts?: number;
@@ -144,6 +149,9 @@ export async function POST(req: Request) {
       pausedSeconds?: number;
       powerSeries?: { t?: number; w?: number }[];
       hrSeries?: { t?: number; bpm?: number }[];
+      courseFinishSeconds?: number;
+      groupRideId?: string;
+      rider?: { name?: string; color?: number };
     };
 
     if (typeof durationSeconds !== 'number' || durationSeconds < 15) {
@@ -298,6 +306,7 @@ export async function POST(req: Request) {
       completedWorkout: finishedWorkout,
     });
 
+    const profile = cleanProfile(rider);
     const doc = await WorkoutLog.create({
       userId: session.user.id,
       cardioExercise: RIDE_CARDIO_ID,
@@ -350,6 +359,15 @@ export async function POST(req: Request) {
           ? courseId.trim().slice(0, 64)
           : undefined,
       courseCompleted: finishedCourse,
+      courseFinishSeconds: finishedCourse
+        ? cleanFinishSeconds(courseId, courseFinishSeconds, distanceMeters)
+        : undefined,
+      groupRideId:
+        typeof groupRideId === 'string' && /^[A-Z0-9]{10}$/.test(groupRideId)
+          ? groupRideId
+          : undefined,
+      riderName: profile.name,
+      riderColor: profile.color,
       elevationGainMeters:
         numOrUndef(elevationGainMeters) != null
           ? Math.round(elevationGainMeters!)

@@ -38,6 +38,7 @@ import {
   type HrZone,
   type SpeedUnit,
 } from '@/lib/ride/stats';
+import { formatFinish } from '@/lib/ride/finish';
 import { levelFromXp } from '@/lib/ride/xp';
 import { buildMilestones } from '@/lib/milestones';
 import {
@@ -56,6 +57,11 @@ import { WorkoutPicker } from '@/components/cycling/WorkoutPicker';
 import { CourseClimbHud, WorkoutIntervalHud } from '@/components/cycling/SessionHuds';
 import { ElevationProfileOverlay } from '@/components/cycling/ElevationProfileOverlay';
 import { HrProfileOverlay } from '@/components/cycling/HrProfileOverlay';
+import {
+  CourseLeaderboard,
+  GroupResults,
+  type FinishRow,
+} from '@/components/cycling/Leaderboards';
 import { GroupLobby } from '@/components/cycling/GroupLobby';
 import { laneFor, useGroupRide } from '@/hooks/useGroupRide';
 import type { GoSignal, RiderProfile } from '@/lib/ride/group-room';
@@ -220,6 +226,18 @@ export function RideSession() {
   /** Set from the group countdown until this rider is back in the lobby. */
   const [rideId, setRideId] = useState<string | null>(null);
   const [countdown, setCountdown] = useState<number | null>(null);
+  const [finishSec, setFinishSec] = useState<number | null>(null);
+  const finishSecRef = useRef<number | null>(null);
+  /** performance.now() when the ride started. Pauses don't stop this clock. */
+  const startClockRef = useRef(0);
+  /** Finishers of the latest group ride. Outlives the ride, for the lobby. */
+  const [results, setResults] = useState<{
+    rid: string;
+    courseId: string;
+    rows: Record<string, FinishRow>;
+  } | null>(null);
+  /** Bumped when a saved ride is added or removed, to reload the leaderboard. */
+  const [savedCount, setSavedCount] = useState(0);
   const stageRef = useRef<HTMLDivElement>(null);
   const phaseRef = useRef<Phase>('idle');
   phaseRef.current = phase;
@@ -227,7 +245,7 @@ export function RideSession() {
   liveRef.current = live;
 
   const group = useGroupRide(handleGo);
-  const { room, roomRef } = group;
+  const { room, roomRef, heard } = group;
 
   const ridesCacheRef = useRef<
     {
@@ -406,6 +424,7 @@ export function RideSession() {
     if (go.courseId) setWorkoutId(null);
     setCelebration(null);
     setRideId(go.rid);
+    setResults(go.courseId ? { rid: go.rid, courseId: go.courseId, rows: {} } : null);
     setCountdown(3);
   }
 
@@ -450,11 +469,44 @@ export function RideSession() {
         v: pausedRef.current ? 0 : (liveRef.current.speedKmh ?? 0),
         c: pausedRef.current ? 0 : (liveRef.current.cadenceRpm ?? 0),
         paused: pausedRef.current,
+        f: finishSecRef.current,
+        mock: rideSource === 'mock',
       });
     send();
     const id = window.setInterval(send, 250);
     return () => window.clearInterval(id);
-  }, [inRoom, rideId, phase, roomRef]);
+  }, [inRoom, rideId, phase, roomRef, rideSource]);
+
+  // Collect finishers as they cross. Kept even after they leave the ride.
+  const selfId = room?.selfId ?? null;
+  useEffect(() => {
+    setResults((prev) => {
+      if (!prev) return prev;
+      const rows = { ...prev.rows };
+      let changed = false;
+      const add = (row: FinishRow) => {
+        if (rows[row.id]) return;
+        rows[row.id] = row;
+        changed = true;
+      };
+      for (const [id, { p }] of Object.entries(heard)) {
+        const r = room?.riders[id];
+        if (id === selfId || !r || p.rid !== prev.rid || p.f == null) continue;
+        add({ id, name: r.name, color: r.color, seconds: p.f, mock: p.mock, you: false });
+      }
+      if (rideId === prev.rid && finishSec != null) {
+        add({
+          id: 'self',
+          name: rider.name.trim() || 'Rider',
+          color: rider.color,
+          seconds: finishSec,
+          mock: rideSource === 'mock',
+          you: true,
+        });
+      }
+      return changed ? { ...prev, rows } : prev;
+    });
+  }, [heard, room, selfId, rideId, finishSec, rider, rideSource]);
 
   async function loadRecent() {
     try {
@@ -746,11 +798,17 @@ export function RideSession() {
 
     if (distance >= course.lengthMeters && !courseFinishedRef.current) {
       courseFinishedRef.current = true;
+      // Samples are up to a second apart: work back to when the line was crossed.
+      const speedMs = (liveRef.current.speedKmh ?? 0) / 3.6;
+      const past = speedMs > 1 ? Math.min(2, (distance - course.lengthMeters) / speedMs) : 0;
+      const sec = Math.round(((performance.now() - startClockRef.current) / 1000 - past) * 10) / 10;
+      finishSecRef.current = sec;
+      setFinishSec(sec);
       setCourseFinished(true);
       pushEvent({
         kind: 'badge',
         title: 'Course complete!',
-        detail: course.name,
+        detail: `${course.name} · ${formatFinish(sec)}`,
       });
     }
   }
@@ -850,6 +908,8 @@ export function RideSession() {
     lastSentGradeRef.current = null;
     lastWorkoutSegRef.current = -1;
     courseFinishedRef.current = false;
+    finishSecRef.current = null;
+    setFinishSec(null);
     workoutFinishedRef.current = false;
     finishNudgeRef.current = false;
     momentCooldownUntilRef.current = 0;
@@ -1105,7 +1165,9 @@ export function RideSession() {
   function handleStartRide() {
     if (!connectionRef.current) return;
     resetAccumulators();
+    if (!rideId) setResults(null);
     rideStartRef.current = Date.now();
+    startClockRef.current = performance.now();
     rideElapsedMsRef.current = 0;
     lastPerfTickRef.current = performance.now();
     ridingRef.current = true;
@@ -1319,6 +1381,9 @@ export function RideSession() {
           rideUsedErg: usedErgRef.current || Boolean(workoutId),
           courseId: courseId ?? undefined,
           courseCompleted: courseFinishedRef.current,
+          courseFinishSeconds: finishSecRef.current ?? undefined,
+          groupRideId: rideId ?? undefined,
+          rider,
           elevationGainMeters:
             courseId && getRideCourse(courseId)
               ? Math.round(elevationGainTo(getRideCourse(courseId)!, distanceRef.current))
@@ -1333,6 +1398,7 @@ export function RideSession() {
       }
       const data = await res.json();
       setLastSaved(data);
+      setSavedCount((n) => n + 1);
 
       const xpGained = Number(data.rideXp) || 0;
       const totalAfter = Number(data.totalRideXp) || totalRideXp + xpGained;
@@ -1405,6 +1471,7 @@ export function RideSession() {
         throw new Error(err.error || 'Delete failed');
       }
       toast.success('Ride deleted');
+      setSavedCount((n) => n + 1);
       await loadRecent();
     } catch (e) {
       toast.error(e instanceof Error ? e.message : 'Could not delete ride');
@@ -1705,6 +1772,14 @@ export function RideSession() {
         }}
       />
 
+      {courseId && !workoutId ? (
+        <CourseLeaderboard
+          courseId={courseId}
+          // Also reload as friends save and come back to the lobby.
+          refresh={`${savedCount}:${Object.values(room?.riders ?? {}).filter((r) => r.out).length}`}
+        />
+      ) : null}
+
       <WorkoutPicker
         selectedId={workoutId}
         ftp={ftp}
@@ -1741,6 +1816,7 @@ export function RideSession() {
               rider={{ ...rider, name: rider.name.trim() || 'You', lane }}
               others={others}
               countdown={countdown}
+              finished={finishSec}
               speedKmh={speed}
               cadenceRpm={cadence}
               powerWatts={power}
@@ -1792,6 +1868,19 @@ export function RideSession() {
             ) : null}
           </RideWorldPanel>
         </div>
+
+        {results ? (
+          <GroupResults
+            courseId={results.courseId}
+            rows={Object.values(results.rows)}
+            stillRiding={Object.entries(room?.riders ?? {})
+              .filter(([id, r]) => {
+                const p = heard[id]?.p;
+                return id !== selfId && r.out && p?.rid === results.rid && p.f == null;
+              })
+              .map(([, r]) => r.name)}
+          />
+        ) : null}
 
         {workoutHud && workoutId && (
           <WorkoutIntervalHud progress={workoutHud} />
